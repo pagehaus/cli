@@ -84,9 +84,12 @@ enough for the classic use, a shared menu that marks the page you're on:
 `check` reports conditions that don't close, expressions it can't read, and missing files in any branch, including
 ones the pages checked never show.
 
-Pagehaus adds one directive of its own: `<!--#counter -->`, a visitor counter, as plain text or as digits in boxes
-(`theme="classic"`, `"odometer"`, `"led"`) in your site's colours. `serve` shows a sample number; the real one is
-counted online.
+Pagehaus adds two directives of its own:
+
+- `<!--#counter -->`, a visitor counter, as plain text or as digits in boxes (`theme="classic"`, `"odometer"`, `"led"`)
+  in your site's colours. `serve` shows a sample number; the real one is counted online.
+- `<!--#guestbook -->`, a guestbook: a form to sign and the messages so far, in your page's own style or
+  `theme="box"`. `serve` shows sample messages; posting and approving happen online.
 
 ## Redirects
 

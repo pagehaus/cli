@@ -39,6 +39,15 @@ public sealed class SsiContext
     /// </summary>
     public Func<ValueTask<long>>? VisitorCount { get; init; }
 
+    /// <summary>
+    /// A page of a guestbook's approved messages for <c>#guestbook</c>. Null where there's no guestbook to show: the
+    /// directive is then an error. The host also handles the posting, to <c>/_guestbook/{book}</c>.
+    /// </summary>
+    public Func<GuestbookQuery, ValueTask<GuestbookData>>? Guestbook { get; init; }
+
+    /// <summary>Where visitors can report a guestbook (or other content); null shows no report link.</summary>
+    public string? ReportUrl { get; init; }
+
     internal Dictionary<string, string> Vars { get; } = new(StringComparer.Ordinal);
     internal string TimeFmt { get; set; } = "%A, %d-%b-%Y %H:%M:%S %Z";
     internal string SizeFmt { get; set; } = "abbrev";
@@ -55,8 +64,8 @@ public sealed class SsiContext
 /// <summary>
 /// Server Side Includes, Apache mod_include style, without #exec.
 /// Supported: include (virtual/file), echo, set, config (timefmt/sizefmt/errmsg/echomsg), flastmod, fsize,
-/// if/elif/else/endif (<see cref="SsiExpression"/>); and counter, a visitor counter, where the host provides
-/// <see cref="SsiContext.VisitorCount"/>.
+/// if/elif/else/endif (<see cref="SsiExpression"/>); counter, a visitor counter, where the host provides
+/// <see cref="SsiContext.VisitorCount"/>; and guestbook, where the host provides <see cref="SsiContext.Guestbook"/>.
 /// </summary>
 public sealed partial class SsiProcessor
 {
@@ -343,6 +352,15 @@ public sealed partial class SsiProcessor
                 if (ctx.VisitorCount is null || CounterStyle.Parse(attrs, currentFile) is not { } style) return null;
                 ctx.Visitors ??= await ctx.VisitorCount();
                 return style.Render(ctx.Visitors.Value);
+            }
+
+            case "guestbook":
+            {
+                if (ctx.Guestbook is null || GuestbookStyle.Parse(attrs) is not { } book) return null;
+                var page = book.PageFrom(ctx.QueryString);
+                var data = await ctx.Guestbook(new GuestbookQuery(book.Book, (page - 1) * book.Show, book.Show));
+                var pagePath = ctx.RequestPath ?? "/" + ctx.DocumentPath;
+                return book.Render(data, page, book.NoticeFrom(ctx.QueryString), pagePath, ctx.Now, ctx.ReportUrl);
             }
 
             default:

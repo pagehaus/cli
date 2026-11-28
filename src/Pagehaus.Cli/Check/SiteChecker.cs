@@ -121,6 +121,7 @@ public sealed partial class SiteChecker(SsiProcessor ssi)
             {
                 SiteRoot = root, DocumentPath = rel, Host = "localhost", FollowLinks = true,
                 VisitorCount = () => ValueTask.FromResult(Serve.SiteServer.SampleVisitors), // so only a malformed counter fails
+                Guestbook = _ => ValueTask.FromResult(new GuestbookData([], false)), // and only a malformed guestbook
             };
             // Includes processed first; the comments left are only comments ("replace this with <img src=...>").
             var html = HtmlComment().Replace(await ssi.ProcessAsync(raw, ctx), "");

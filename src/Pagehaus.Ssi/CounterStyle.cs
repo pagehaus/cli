@@ -163,6 +163,12 @@ public sealed partial class CounterStyle
         return ColorNames.Contains(name) ? name : null;
     }
 
+    /// <summary>A size attribute ("small", "large" or 10 to 96 pixels) as CSS; null for anything else. Shared with #guestbook.</summary>
+    internal static string? ParseSizeValue(string value) => ParseSize(value);
+
+    /// <summary>The CSS font stack for a font attribute ("mono", "serif", "sans", "inherit"); null for anything else.</summary>
+    internal static string? FontStack(string value) => Fonts.GetValueOrDefault(value);
+
     private static string? ParseSize(string value)
     {
         if (Sizes.TryGetValue(value, out var named)) return named;

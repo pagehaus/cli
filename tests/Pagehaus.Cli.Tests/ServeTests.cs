@@ -29,6 +29,7 @@ public sealed class ServeTests : IAsyncLifetime
         Write("404.html", "<!--#set var=\"title\" value=\"Lost\" --><!--#include virtual=\"/includes/header.html\" -->");
         Write("empty/readme.txt", "no index here");
         Write("counter.html", "<p><!--#counter start=\"1000\" --></p>");
+        Write("guestbook.html", "<!--#guestbook -->");
         Write("moved/readme.txt", "no index here either");
         Write("includes/nav.html", """<a href="/blog/"<!--#if expr="$REQUEST_URI = /^\/blog\//" --> aria-current="page"<!--#endif -->>Blog</a>""");
         Write("blog/post.html", """<!--#include virtual="/includes/nav.html" -->""");
@@ -57,6 +58,19 @@ public sealed class ServeTests : IAsyncLifetime
     {
         var html = await _client.GetStringAsync("/counter.html");
         Assert.StartsWith("<p>2,234</p>", html);
+    }
+
+    [Fact]
+    public async Task Guestbooks_show_sample_messages_and_posting_explains_itself()
+    {
+        var html = await _client.GetStringAsync("/guestbook.html");
+        Assert.Contains("action=\"/_guestbook/main\"", html);
+        Assert.Contains("Sample message", html);
+        Assert.DoesNotContain(">Report</a>", html); // nothing to report on your own computer
+
+        var post = await _client.PostAsync("/_guestbook/main", new FormUrlEncodedContent(new Dictionary<string, string> { ["name"] = "A", ["message"] = "B" }));
+        Assert.Equal(HttpStatusCode.OK, post.StatusCode);
+        Assert.Contains("Guestbooks work once your site is online", await post.Content.ReadAsStringAsync());
     }
 
     [Fact]

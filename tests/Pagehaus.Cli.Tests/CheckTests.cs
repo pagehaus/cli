@@ -135,6 +135,17 @@ public sealed class CheckTests : IDisposable
     }
 
     [Fact]
+    public async Task Guestbooks_are_fine_unless_malformed()
+    {
+        Write("index.html", Page("""<!--#guestbook --> <a href="bad.html">Bad</a>"""));
+        Write("bad.html", Page("""<!--#guestbook website="yes" -->"""));
+
+        var finding = Assert.Single(await CheckAsync());
+        Assert.Equal("bad.html", finding.Files.Single());
+        Assert.Contains("Server Side Include failed", finding.Message);
+    }
+
+    [Fact]
     public async Task Links_a_redirect_covers_are_fine_and_problems_in_the_file_are_reported()
     {
         Write("index.html", Page("""<a href="/about-us">About</a> <a href="/old/2019/post">Post</a> <a href="/gone.html">Gone</a>"""));

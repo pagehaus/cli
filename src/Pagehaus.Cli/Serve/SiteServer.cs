@@ -33,6 +33,13 @@ public sealed class SiteServer(string root, SsiProcessor ssi, LiveReload? reload
             await FormAsync(ctx);
             return;
         }
+        if (ctx.Request.Path.StartsWithSegments("/_guestbook"))
+        {
+            await BuiltInPageAsync(ctx, StatusCodes.Status200OK, "Guestbook",
+                "Guestbooks work once your site is online: messages are kept there, and you approve them on your site's " +
+                "Guestbook tab. Nothing was sent: this is a preview on your computer.");
+            return;
+        }
         if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method))
         {
             ctx.Response.Headers.Allow = "GET, HEAD";
@@ -110,9 +117,27 @@ public sealed class SiteServer(string root, SsiProcessor ssi, LiveReload? reload
             RequestPath = ctx.Request.Path.Value,
             FollowLinks = true, // your own computer: deploy uploads what a link points to
             VisitorCount = SampleCount,
+            Guestbook = SampleGuestbook,
         });
         if (reload is not null) html = LiveReload.AddScript(html);
         if (!HttpMethods.IsHead(ctx.Request.Method)) await ctx.Response.WriteAsync(html);
+    }
+
+    /// <summary>Three made-up messages, so a guestbook can be styled before it's online.</summary>
+    public static readonly IReadOnlyList<GuestbookEntry> SampleMessages =
+    [
+        new("Sample message", "This is how messages look. The real ones appear once your site is online.", DateTimeOffset.UtcNow),
+        new("Another visitor", "Longer messages wrap, and line breaks are kept.\nLike this.", DateTimeOffset.UtcNow.AddDays(-2)),
+        new("A third", "Hello from the preview!", DateTimeOffset.UtcNow.AddDays(-9)),
+    ];
+
+    private int _guestbookNoted;
+
+    private ValueTask<GuestbookData> SampleGuestbook(GuestbookQuery query)
+    {
+        if (Interlocked.Exchange(ref _guestbookNoted, 1) == 0)
+            Console.WriteLine("Guestbooks show sample messages; the real ones appear once your site is online.");
+        return ValueTask.FromResult(new GuestbookData(query.Skip == 0 ? SampleMessages : [], false));
     }
 
     private ValueTask<long> SampleCount()
