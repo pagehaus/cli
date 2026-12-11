@@ -66,6 +66,10 @@ public sealed class Config
     /// <summary>The token to use: PAGEHAUS_TOKEN, else the saved one.</summary>
     public static string? CurrentToken() =>
         Environment.GetEnvironmentVariable(TokenVariable) is { Length: > 0 } fromEnv ? fromEnv.Trim() : Load().Token;
+
+    /// <summary>The token to use, or a message saying how to log in.</summary>
+    public static string RequireToken() =>
+        CurrentToken() ?? throw new CliException($"Not logged in: run pagehaus login (or set {TokenVariable}).");
 }
 
 [JsonSerializable(typeof(Config))]

@@ -9,7 +9,11 @@ pagehaus check [folder]     find broken links, missing files, links whose case d
                             files too big, pages without a title or description, mistakes in includes
                             and _redirects
 pagehaus login              save an API token for deploy
-pagehaus deploy [folder]    upload the folder to your Pagehaus site
+pagehaus sites              list the sites your token can reach
+pagehaus create <name>      make a new site
+pagehaus pull [folder]      download your site into a folder
+pagehaus usage              storage, files and traffic against your plan
+pagehaus deploy [folder]    upload the folder to your Pagehaus site (--delete: remove what you deleted)
 ```
 
 ## Checking a site
@@ -48,7 +52,7 @@ stop a CI build. It works on any static site, not only Pagehaus ones.
 
 ```
 $ pagehaus login
-Make an API token at https://pagehaus.app/account/api (for Access, choose "yoursite: read and write"), then paste it here.
+Make an API token at https://pagehaus.app/account/api, then paste it here. For Access, choose "All sites" to deploy to any of your sites, or "yoursite: read and write" for one.
 Token:
 Logged in with "laptop" (site bakery, can deploy).
 
@@ -62,10 +66,23 @@ $ pagehaus deploy
 ```
 
 `deploy` runs `check` first and stops if it finds problems (`--force` deploys anyway). It uploads every file except
-hidden ones (`.git`, `.env`...); files you deleted locally stay on the site, so delete those in the dashboard. With
-several sites, say which: `--site bakery`. In CI, set `PAGEHAUS_TOKEN` instead of logging in. On GitHub, the
+hidden ones (`.git`, `.env`...). Files you deleted locally stay on the site unless you add `--delete`: it lists the
+files on the site that aren't in your folder and asks before deleting them (`--yes` doesn't ask, for CI). Hidden files
+and the pages your blog made are never deleted, and a version is saved first, so it can be undone in the dashboard. With
+several sites, say which: `--site bakery`; `pagehaus sites` lists the ones your token can reach. In CI, set `PAGEHAUS_TOKEN` instead of logging in. On GitHub, the
 [Deploy to Pagehaus](https://github.com/marketplace/actions/deploy-to-pagehaus) action does it all in three lines. The saved token is in
 `~/.config/pagehaus/config.json` (`%APPDATA%\pagehaus\config.json` on Windows), readable only by you.
+
+## Working with your sites
+
+- `pagehaus sites` lists the sites your token can reach, with their addresses.
+- `pagehaus create bakery` makes bakery.pagehaus.site (with a token for all your sites).
+- `pagehaus pull [folder] [--site name]` downloads a site, say one you built in the dashboard or with an AI
+  assistant. Files that aren't in the folder are written; files that differ there are kept unless `--overwrite`;
+  files only in the folder are left alone. `--dry-run` shows what it would write. Hidden files (`.blog`) stay online.
+- `pagehaus usage [--site name]` shows storage, files and folders, and this month's traffic against your plan.
+
+`pull` and `deploy --delete` together keep a folder and a site the same, one direction at a time.
 
 ## Server Side Includes
 

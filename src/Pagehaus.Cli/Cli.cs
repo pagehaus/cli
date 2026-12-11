@@ -25,10 +25,26 @@ public static class Cli
           pagehaus login
               Save an API token from pagehaus.app/account/api, for deploy. (Or set PAGEHAUS_TOKEN.)
 
-          pagehaus deploy [folder] [--site name] [--dry-run] [--force]
+          pagehaus sites
+              List the sites your token can reach, with their addresses.
+
+          pagehaus create <name>
+              Make a new site at name.pagehaus.site. Needs a token for all your sites.
+
+          pagehaus pull [folder] [--site name] [--dry-run] [--overwrite]
+              Download your site into the folder: files that aren't here are written, files that
+              differ here are kept unless --overwrite, files only here are left alone.
+
+          pagehaus usage [--site name]
+              Storage, files and traffic this month, against your plan.
+
+          pagehaus deploy [folder] [--site name] [--dry-run] [--force] [--delete [--yes]]
               Upload the folder to your Pagehaus site: new and changed files are written; files you
-              deleted here stay on the site. Runs check first and stops on problems unless --force.
-              --dry-run shows what would change. --site can be left out if you have one site.
+              deleted here stay on the site, unless --delete: it lists the files on the site that
+              aren't here and asks before deleting them (--yes doesn't ask, for CI). Hidden files and
+              your blog's pages are kept, and a version is saved first. Runs check first and stops on
+              problems unless --force. --dry-run shows what would change. --site can be left out if
+              you have one site.
 
           pagehaus logout
           pagehaus --version
@@ -36,6 +52,13 @@ public static class Cli
 
         The folder is the current one if you leave it out. More: https://github.com/pagehaus/cli
         """;
+
+    /// <summary>Asks on the terminal; only "y" or "yes" is a yes.</summary>
+    private static bool Ask(string question)
+    {
+        Console.Write(question + " [y/N] ");
+        return Console.ReadLine()?.Trim().ToLowerInvariant() is "y" or "yes";
+    }
 
     public static async Task<int> RunAsync(string[] args)
     {
@@ -60,10 +83,26 @@ public static class Cli
                     return await Deploy.LoginCommand.RunAsync();
                 case ["logout"]:
                     return Deploy.LoginCommand.Logout();
+                case ["sites"]:
+                    return await Sites.SitesCommand.RunAsync(Console.Out);
+                case ["create", var name] when !name.StartsWith('-'):
+                    return await Sites.AccountCommands.CreateAsync(name, Console.Out);
+                case ["create", ..]:
+                    throw new CliException("Which name? pagehaus create bakery makes bakery.pagehaus.site.");
+                case ["pull", .. var rest]:
+                    var pull = new Options(rest, flags: ["--dry-run", "--overwrite"], values: ["--site"]);
+                    return await Sites.PullCommand.RunAsync(pull.Folder, pull.Value("--site"), pull.Has("--dry-run"),
+                        pull.Has("--overwrite"), Console.Out);
+                case ["usage", .. var rest]:
+                    var use = new Options(rest, flags: [], values: ["--site"]);
+                    if (use.Folder != ".") throw new CliException($"usage takes no folder: did you mean --site {use.Folder}?");
+                    return await Sites.AccountCommands.UsageAsync(use.Value("--site"), Console.Out);
                 case ["deploy", .. var rest]:
-                    var deploy = new Options(rest, flags: ["--dry-run", "--force"], values: ["--site"]);
+                    var deploy = new Options(rest, flags: ["--dry-run", "--force", "--delete", "--yes"], values: ["--site"]);
+                    if (deploy.Has("--yes") && !deploy.Has("--delete")) throw new CliException("--yes goes with --delete.");
                     return await Deploy.DeployCommand.RunAsync(deploy.Folder, deploy.Value("--site"), deploy.Has("--dry-run"),
-                        deploy.Has("--force"), Console.Out);
+                        deploy.Has("--force"), Console.Out, deploy.Has("--delete"), deploy.Has("--yes"),
+                        Console.IsInputRedirected ? null : Ask);
                 default:
                     Console.Error.WriteLine($"Unknown command \"{args[0]}\". Run pagehaus help to see the commands.");
                     return 2;

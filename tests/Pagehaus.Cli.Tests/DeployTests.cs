@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using Pagehaus.Cli.Deploy;
+using Pagehaus.Cli.Sites;
 
 namespace Pagehaus.Cli.Tests;
 
@@ -21,6 +22,9 @@ public sealed class DeployTests : IAsyncLifetime
     private string? _tokenSite;
     private int _status = 200;
     private int _zipsRefused;
+    private string[]? _onSite;          // files on the site; null: an older Pagehaus that can't delete on deploy
+    private readonly List<string> _deleteCalls = [];
+    private Dictionary<string, string> _online = [];   // what pull downloads
 
     private void Write(string rel, string content)
     {
@@ -56,16 +60,39 @@ public sealed class DeployTests : IAsyncLifetime
         _api.MapPost("/api/v1/sites/{name}/zip", async (string name, HttpRequest req) =>
         {
             if (_status != 200) return Results.Json(new { error = "Your Free plan has room for 250 MB." }, statusCode: _status);
-            _uploadedTo = name;
-            _dry = req.Query["dry"] == "1";
+            var dry = req.Query["dry"] == "1";
+            var delete = req.Query["delete"] == "1";
+            if (delete) _deleteCalls.Add(dry ? "dry" : "real");
+            if (!dry || _uploadedTo is null) { _uploadedTo = name; _dry = dry; }
+            _uploaded.Clear();
             using var zip = new ZipArchive(req.Body.CanSeek ? req.Body : await Buffer(req.Body));
             _uploaded.AddRange(zip.Entries.Select(e => e.FullName));
             return Results.Json(new
             {
                 extracted = _uploaded.Select(p => "/" + p), replaced = new[] { "/index.html" },
-                removed = Array.Empty<object>(), stripped = (string?)null, dryRun = _dry,
+                removed = Array.Empty<object>(), stripped = (string?)null, dryRun = dry,
+                deleted = delete && _onSite is not null ? _onSite.Except(_uploaded.Select(p => "/" + p)).ToArray() : null,
             });
         });
+        _api.MapGet("/api/v1/sites/{name}/zip", (string name) =>
+        {
+            var ms = new MemoryStream();
+            using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+                foreach (var (path, text) in _online)
+                {
+                    using var w = new StreamWriter(zip.CreateEntry(path).Open());
+                    w.Write(text);
+                }
+            return Results.Bytes(ms.ToArray(), "application/zip");
+        });
+        _api.MapPost("/api/v1/sites", (CreateSite body) => _tokenSite is not null
+            ? Results.Json(new { error = "Only tokens for the whole account can create sites." }, statusCode: 403)
+            : Results.Json(new { name = body.Name, url = $"https://{body.Name}.pagehaus.site/", suspended = false }, statusCode: 201));
+        _api.MapGet("/api/v1/sites/{name}/usage", () => Results.Json(new
+        {
+            plan = "Free", storage = new { used = 12_900_000, limit = 262_144_000 }, filesAndFolders = new { used = 120, limit = 2000 },
+            traffic = new { thisSiteThisMonth = 300_000_000, accountThisMonth = 1_200_000_000, limit = 21_474_836_480 },
+        }));
         await _api.StartAsync();
         Environment.SetEnvironmentVariable("PAGEHAUS_URL", $"http://localhost:{port}");
         Environment.SetEnvironmentVariable("PAGEHAUS_TOKEN", Token);
@@ -129,6 +156,135 @@ public sealed class DeployTests : IAsyncLifetime
         _tokenSite = "band";
         await DeployCommand.RunAsync(_root, null, false, false, new StringWriter());
         Assert.Equal("band", _uploadedTo);
+    }
+
+    [Fact]
+    public async Task Sites_lists_the_sites_the_token_can_reach()
+    {
+        _sites = ["bakery", "band"];
+        var output = new StringWriter();
+        Assert.Equal(0, await SitesCommand.RunAsync(output));
+        Assert.Equal("""
+            Logged in with "laptop" (all your sites, can deploy).
+
+              bakery  https://bakery.pagehaus.site/
+              band    https://band.pagehaus.site/
+
+            """, output.ToString(), ignoreLineEndingDifferences: true);
+
+        _sites = [];
+        output = new StringWriter();
+        Assert.Equal(0, await SitesCommand.RunAsync(output));
+        Assert.Contains("Your account has no sites yet: make one at", output.ToString());
+
+        Environment.SetEnvironmentVariable("PAGEHAUS_TOKEN", "ph_revokedrevokedrevokedrevokedrevokedrevoked1");
+        var e = await Assert.ThrowsAsync<CliException>(() => SitesCommand.RunAsync(new StringWriter()));
+        Assert.Contains("Your token wasn't accepted", e.Message);
+    }
+
+    [Fact]
+    public async Task Delete_lists_what_it_would_delete_and_asks_first()
+    {
+        Write("index.html", Page());
+        _onSite = ["/index.html", "/old.html", "/img/old.png"];
+        string? asked = null;
+
+        var output = new StringWriter();
+        Assert.Equal(1, await DeployCommand.RunAsync(_root, "bakery", false, false, output, delete: true, ask: q => { asked = q; return false; }));
+        Assert.Contains("2 on the site but not here (would be deleted): /old.html, /img/old.png", output.ToString());
+        Assert.Equal("Delete these 2 files from bakery? A version is saved first, so it can be undone.", asked);
+        Assert.Contains("Not deployed: nothing was changed.", output.ToString());
+        Assert.Equal(["dry"], _deleteCalls);
+
+        output = new StringWriter();
+        Assert.Equal(0, await DeployCommand.RunAsync(_root, "bakery", false, false, output, delete: true, ask: _ => true));
+        Assert.Equal(["dry", "dry", "real"], _deleteCalls);
+        Assert.Contains("2 deleted: /old.html, /img/old.png", output.ToString());
+
+        // Nobody to ask (CI): --yes is needed, and then it doesn't ask.
+        var e = await Assert.ThrowsAsync<CliException>(() => DeployCommand.RunAsync(_root, "bakery", false, false, new StringWriter(), delete: true));
+        Assert.Contains("--delete would delete 2 files. Add --yes", e.Message);
+        _deleteCalls.Clear();
+        await DeployCommand.RunAsync(_root, "bakery", false, false, new StringWriter(), delete: true, yes: true);
+        Assert.Equal(["real"], _deleteCalls);
+
+        // A dry run shows it without asking.
+        output = new StringWriter();
+        await DeployCommand.RunAsync(_root, "bakery", dryRun: true, false, output, delete: true);
+        Assert.Contains("2 would be deleted: /old.html, /img/old.png", output.ToString());
+    }
+
+    [Fact]
+    public async Task Delete_says_so_when_pagehaus_cannot_do_it_yet()
+    {
+        Write("index.html", Page());
+        var e = await Assert.ThrowsAsync<CliException>(() =>
+            DeployCommand.RunAsync(_root, "bakery", false, false, new StringWriter(), delete: true, ask: _ => true));
+        Assert.StartsWith("Not deployed:", e.Message);
+        Assert.True(_dry);   // only the dry run reached it
+
+        e = await Assert.ThrowsAsync<CliException>(() =>
+            DeployCommand.RunAsync(_root, "bakery", false, false, new StringWriter(), delete: true, yes: true));
+        Assert.StartsWith("Deployed, but", e.Message);
+    }
+
+    [Fact]
+    public async Task Pull_writes_what_is_missing_and_keeps_what_differs_unless_overwrite()
+    {
+        _online = new() { ["index.html"] = "<h1>Home</h1>", ["about.html"] = "online about", ["img/a.svg"] = "<svg/>" };
+        Write("index.html", "<h1>Home</h1>");
+        Write("about.html", "my about");
+        Write("draft.html", "only here");
+
+        var output = new StringWriter();
+        Assert.Equal(0, await PullCommand.RunAsync(_root, null, dryRun: true, overwrite: false, output));
+        Assert.Contains("Would pull bakery into", output.ToString());
+        Assert.Contains("1 new (would be written): /img/a.svg", output.ToString());
+        Assert.False(File.Exists(Path.Combine(_root, "img/a.svg")));
+
+        output = new StringWriter();
+        await PullCommand.RunAsync(_root, null, false, false, output);
+        Assert.Contains("1 new, 0 updated, 1 unchanged", output.ToString());
+        Assert.Contains("1 different here, kept yours (--overwrite replaces them): /about.html", output.ToString());
+        Assert.Contains("1 file here but not on the site, left alone.", output.ToString());
+        Assert.Equal("<svg/>", File.ReadAllText(Path.Combine(_root, "img/a.svg")));
+        Assert.Equal("my about", File.ReadAllText(Path.Combine(_root, "about.html")));
+
+        await PullCommand.RunAsync(_root, null, false, overwrite: true, new StringWriter());
+        Assert.Equal("online about", File.ReadAllText(Path.Combine(_root, "about.html")));
+        Assert.True(File.Exists(Path.Combine(_root, "draft.html")));
+    }
+
+    [Fact]
+    public async Task Pull_refuses_paths_that_would_land_outside_the_folder()
+    {
+        _online = new() { ["../evil.html"] = "x" };
+        var e = await Assert.ThrowsAsync<CliException>(() => PullCommand.RunAsync(_root, null, false, false, new StringWriter()));
+        Assert.Contains("can't be saved safely", e.Message);
+        Assert.False(File.Exists(Path.Combine(_root, "..", "evil.html")));
+    }
+
+    [Fact]
+    public async Task Create_makes_a_site_with_a_token_for_all_sites()
+    {
+        var output = new StringWriter();
+        Assert.Equal(0, await AccountCommands.CreateAsync("Cafe", output));
+        Assert.Contains("Created cafe: https://cafe.pagehaus.site/", output.ToString());
+
+        _tokenSite = "bakery";
+        var e = await Assert.ThrowsAsync<CliException>(() => AccountCommands.CreateAsync("cafe", new StringWriter()));
+        Assert.Equal("Only tokens for the whole account can create sites.", e.Message);
+    }
+
+    [Fact]
+    public async Task Usage_shows_the_account_against_the_plan()
+    {
+        var output = new StringWriter();
+        Assert.Equal(0, await AccountCommands.UsageAsync(null, output));
+        Assert.Contains("Plan: Free", output.ToString());
+        Assert.Contains("Storage:            12.3 MB of 250 MB (4%)", output.ToString());
+        Assert.Contains("Files and folders:  120 of 2,000 (6%)", output.ToString());
+        Assert.Contains("Traffic this month: 1.1 GB of 20 GB (5%) (bakery: 286.1 MB)", output.ToString());
     }
 
     [Fact]
