@@ -201,4 +201,56 @@ public sealed class CheckTests : IDisposable
         Write("_redirects", "/* /app.html 200");
         Assert.Contains("line 1: /app.html doesn't exist", Assert.Single(await CheckAsync()).Message);
     }
+
+    [Fact]
+    public async Task Links_without_the_extension_are_fine_except_with_a_slash()
+    {
+        Write("contact.html", Page("Contact"));
+        Write("team.shtml", Page("Team"));
+        Write("old.htm", Page("Old"));
+        Write("404.html", Page("Lost"));
+        Write("blog.html", Page("Blog"));
+        Write("blog/first.html", Page("""<a href="../contact">Contact</a> <a href="second">Next</a>"""));
+        Write("blog/second.html", Page("Second"));
+        Write(".draft.html", Page("Draft"));
+        Write("index.html", Page("""
+            <a href="/contact">a</a> <a href="contact?a=1#map">b</a> <a href="/team">c</a> <a href="/old">d</a>
+            <a href="/blog">e</a> <a href="/blog/first">f</a>
+            """));
+        Assert.Empty(await CheckAsync());
+
+        Write("index.html", Page("""
+            <a href="/contact/">a</a> <a href="/404">b</a> <a href="/.draft">c</a> <a href="/gone">d</a>
+            <a href="/blog/">e</a> <a href="/Contact">f</a>
+            """));
+        var findings = await CheckAsync();
+        foreach (var link in new[] { "/contact/", "/404", "/.draft", "/gone", "/blog/" })
+            Single(findings, $"links to {link}, which doesn't exist");
+        Single(findings, "links to /Contact, but the file is named contact.html");
+        Assert.Equal(6, findings.Count);
+    }
+
+    [Fact]
+    public async Task Rules_come_before_pages_without_their_extension()
+    {
+        Write("contact.html", Page("Contact"));
+        Write("a.html", Page("A"));
+        Write("blog.html", Page("Blog"));
+        Write("blog/first.html", Page("First"));
+        Write("index.html", Page("""<a href="/blog/">Blog</a> <a href="/CONTACT">Contact</a>"""));
+        Write("_redirects", "/blog /blog.html\n/contact /contact.html\n/hello /contact 200\n/slash /contact/ 200\n/a /b\n/b /a");
+
+        var findings = await CheckAsync();
+        Single(findings, "line 4: /contact/ doesn't exist");
+        Single(findings, "line 5: The redirects go round in a circle");   // a.html doesn't stop it: the rule is first
+        Assert.All(findings, f => Assert.Equal([RedirectRules.FileName], f.Files));   // the links are covered by rules
+    }
+
+    [Fact]
+    public async Task Includes_need_the_whole_file_name()
+    {
+        Write("footer.html", "<footer>F</footer>");
+        Write("index.html", Page("""<!--#include virtual="/footer" -->"""));
+        Assert.NotEmpty(await CheckAsync());
+    }
 }

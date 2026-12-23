@@ -37,6 +37,13 @@ with the pages it's on. File names are compared exactly, as a web server does, e
 doesn't mind the case. The exit status is 1 when there are problems (with `--strict`, warnings too), so `check` can
 stop a CI build. It works on any static site, not only Pagehaus ones.
 
+## Addresses without .html
+
+`/contact` shows `contact.html` (or `contact.shtml`, `contact.htm`), in `serve` as on Pagehaus, and `check` accepts links
+to it. A file with that exact name, a folder with an index page and a rule in `_redirects` come first. With a slash at
+the end, `/contact/` isn't found, and `check` reports it. Some other hosts only answer to `/contact.html`: if your site
+is on one, link to that.
+
 ## Install
 
 - **Homebrew** (macOS, Linux): `brew install pagehaus/tap/pagehaus`
@@ -113,10 +120,11 @@ Pagehaus adds two directives of its own:
 A `_redirects` file at the top of the site sends old addresses to new ones, in the format Netlify and Cloudflare Pages
 use: one rule per line, `/old-page /new-page.html` (301 unless it ends in `302`), with `/blog/* /posts/:splat` and
 `/news/:year/:slug` for patterns. Ending a rule in `200` shows another page at the same address instead of
-redirecting: `/* /index.html 200` is what single-page apps (React, Vue, Vite) need. A rule only applies where nothing
-else is found, so it never hides a file. `serve` follows the rules as Pagehaus does, and `check` reports lines it can't
-read, redirects that go round in a circle, rewrites to a page that doesn't exist, and doesn't count links a rule covers
-as broken. See [Redirects](https://pagehaus.app/help/redirects).
+redirecting: `/* /index.html 200` is what single-page apps (React, Vue, Vite) need. A rule only applies where there's
+no file or folder with an index page, so it never hides one; it comes before a page without its extension (`/contact`).
+`serve` follows the rules as Pagehaus does, and `check` reports lines it can't read, redirects that go round in a
+circle, rewrites to a page that doesn't exist, and doesn't count links a rule covers as broken. See
+[Redirects](https://pagehaus.app/help/redirects).
 
 ## Building
 

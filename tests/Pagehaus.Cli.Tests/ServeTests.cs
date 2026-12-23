@@ -196,4 +196,65 @@ public sealed class ServeTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, ghost.StatusCode);
         Assert.Contains("<header>Lost</header>", await ghost.Content.ReadAsStringAsync());
     }
+
+    /// <summary>The page's text without the reload script, or the status and where it redirects.</summary>
+    private async Task<string> SeeAsync(string path)
+    {
+        var res = await _client.GetAsync(path);
+        return res.StatusCode == HttpStatusCode.OK
+            ? (await res.Content.ReadAsStringAsync()).Split("<script>")[0]
+            : $"{(int)res.StatusCode} {res.Headers.Location}".Trim();
+    }
+
+    [Fact]
+    public async Task A_page_opens_without_its_extension()
+    {
+        Write("contact.html", "Contact <!--#echo var=\"DOCUMENT_URI\" -->");
+        Write("contact.shtml", "second choice");
+        Write("contact.htm", "third choice");
+        Write("team.shtml", "Team");
+        Write("team.htm", "second choice");
+        Write("early.htm", "Early");
+        Write("posts/v1.2 notes.html", "Notes");
+        Write("readme.txt", "text");
+        Write(".draft.html", "secret");
+        Write(".blog/post.html", "secret");
+
+        Assert.Equal("Contact /contact.html", await SeeAsync("/contact"));
+        Assert.Equal("Contact /contact.html", await SeeAsync("/contact?ref=mail"));
+        Assert.Equal("Contact /contact.html", await SeeAsync("/contact.html"));
+        Assert.Equal("Team", await SeeAsync("/team"));
+        Assert.Equal("Early", await SeeAsync("/early"));
+        Assert.Equal("Notes", await SeeAsync("/posts/v1.2%20notes"));
+        Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(new HttpRequestMessage(HttpMethod.Head, "/contact"))).StatusCode);
+
+        foreach (var missing in new[] { "/contact/", "/readme", "/404", "/contact%5C", "/.draft", "/.blog/post" })
+            Assert.Equal("404", await SeeAsync(missing));
+    }
+
+    [Fact]
+    public async Task Files_folders_and_rules_come_before_a_page_without_its_extension()
+    {
+        Write("contact.html", "Contact");
+        Write("license", "the file itself");
+        Write("license.html", "License page");
+        Write("shop/index.html", "Shop folder");
+        Write("shop.html", "Shop page");
+        Write("notes/first.html", "First");       // folders without an index page
+        Write("notes.html", "Notes page");
+        Write("news/first.html", "First");
+        Write("news.html", "News page");
+        Write("team.html", "Team");
+        Write("_redirects", "/team /contact.html\n/news /contact.html\n/hello /contact 200\n/slash /contact/ 200");
+
+        Assert.Equal("the file itself", await SeeAsync("/license"));
+        Assert.Equal("301 /shop/", await SeeAsync("/shop"));
+        Assert.Equal("Notes page", await SeeAsync("/notes"));
+        Assert.Equal("404", await SeeAsync("/notes/"));
+        Assert.Equal("301 /news/", await SeeAsync("/news"));       // on to the rule
+        Assert.Equal("301 /contact.html", await SeeAsync("/news/"));
+        Assert.Equal("301 /contact.html", await SeeAsync("/team"));
+        Assert.Equal("Contact", await SeeAsync("/hello"));         // a rewrite may leave .html out too
+        Assert.Equal("404", await SeeAsync("/slash"));
+    }
 }

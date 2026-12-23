@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using Pagehaus.Cli.Serve;
 using Pagehaus.Ssi;
 
 namespace Pagehaus.Cli.Check;
@@ -72,13 +73,14 @@ public sealed partial class SiteChecker(SsiProcessor ssi)
             _redirects = RedirectRules.Parse(await File.ReadAllTextAsync(SitePath.ToDisk(root, RedirectRules.FileName)));
             foreach (var problem in _redirects.Problems)
                 Add(Severity.Problem, $"line {problem.Line}: {problem.Message} The line is skipped.", RedirectRules.FileName);
+            // Not PageExists: a rule for /contact comes before contact.html, so it can still be part of a loop.
             foreach (var loop in _redirects.FindLoops(path => SitePath.Normalize(path) is { } rel && site.Exists(rel)))
                 Add(Severity.Problem, $"line {loop.Line}: {loop.Message}", RedirectRules.FileName);
             // A rewrite (200) shows another page here: that page has to exist, or visitors get "not found".
             foreach (var rule in _redirects.Rules.Where(r => r.Status == 200 && !r.To.Contains(':')))
             {
                 var page = Uri.UnescapeDataString(rule.To.Split('?', '#')[0]);
-                if (SitePath.Normalize(page) is not { } target || !site.Exists(target))
+                if (SitePath.Normalize(page) is not { } target || !(site.Exists(target) || site.PageExists(page, target)))
                     Add(Severity.Problem, $"line {rule.Line}: {rule.To} doesn't exist, so the addresses this rule covers show " +
                                           "\"not found\".", RedirectRules.FileName);
             }
@@ -190,11 +192,16 @@ public sealed partial class SiteChecker(SsiProcessor ssi)
             add(Severity.Problem, $"links to {link}, which is outside the site.", from);
             return;
         }
-        if (site.Exists(target)) return;
-        if (site.ExistsIgnoringCase(target) is { } actual)
-            add(Severity.Problem, $"links to {link}, but the file is named {actual}. That works on Windows and Mac, not on a web server: the case must match.", from);
-        else if (redirects.Match("/" + target) is null) // a rule in _redirects sends visitors on: not broken
-            add(Severity.Problem, $"links to {link}, which doesn't exist.", from);
+        if (site.Exists(target) || site.PageExists(decoded, target)) return;
+        var actual = site.ExistsIgnoringCase(target);
+        if (actual is null || actual == target) // the same name: a folder without an index page, not a wrong case
+        {
+            if (redirects.Match("/" + target) is not null) return; // a rule in _redirects sends visitors on: not broken
+            actual = site.PageIgnoringCase(decoded, target);
+        }
+        add(Severity.Problem, actual is null
+            ? $"links to {link}, which doesn't exist."
+            : $"links to {link}, but the file is named {actual}. That works on Windows and Mac, not on a web server: the case must match.", from);
     }
 }
 
@@ -224,6 +231,18 @@ public sealed class SiteFiles
     /// <summary>A file, or a folder with an index page (its address shows that page).</summary>
     public bool Exists(string rel) =>
         _files.Contains(rel) || (_folders.Contains(rel) && SitePath.IndexFiles.Any(i => _files.Contains(SitePath.Join(rel, i))));
+
+    /// <summary>
+    /// Whether an address without the extension shows a page (/contact, contact.html). <paramref name="address"/> is as
+    /// written, since /contact/ doesn't; <paramref name="rel"/> is what it resolves to. Includes need the full name.
+    /// </summary>
+    public bool PageExists(string address, string rel) =>
+        !PageAddress.IsFolder(address) && PageAddress.Candidates(rel).Any(_files.Contains);
+
+    /// <summary>The page <see cref="PageExists"/> would find if case didn't matter, by its real name, or null.</summary>
+    public string? PageIgnoringCase(string address, string rel) =>
+        PageAddress.IsFolder(address) ? null
+            : PageAddress.Candidates(rel).Select(p => _byLowerCase.GetValueOrDefault(p)).FirstOrDefault(p => p is not null);
 
     /// <summary>The real name of a file whose name differs from <paramref name="rel"/> only in case, if there's one.</summary>
     public string? ExistsIgnoringCase(string rel)

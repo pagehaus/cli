@@ -7,8 +7,8 @@ namespace Pagehaus.Cli.Serve;
 
 /// <summary>
 /// Serves a folder the way Pagehaus serves a site: index pages (index.html, index.shtml, index.htm), Server Side
-/// Includes in .html/.htm/.shtml, the site's _redirects and 404.html, hidden files refused, the same content types. Forms can't be
-/// sent from here, so they show what Pagehaus would email. Keep in step with the host's StaticSite.
+/// Includes in .html/.htm/.shtml, pages without their extension (/contact), the site's _redirects and 404.html, hidden
+/// files refused, the same content types. Forms can't be sent from here, so they show what Pagehaus would email. Keep in step with the host's StaticSite.
 /// </summary>
 public sealed class SiteServer(string root, SsiProcessor ssi, LiveReload? reload = null)
 {
@@ -69,6 +69,12 @@ public sealed class SiteServer(string root, SsiProcessor ssi, LiveReload? reload
         {
             if (!requestPath.EndsWith('/'))
             {
+                // blog.html next to a blog folder without an index page: /blog is the page (unless a rule says otherwise).
+                if (PageAddress.Find(Root, requestPath) is { } page && await RuleAsync(ctx) is null)
+                {
+                    await PageAsync(ctx, page, SitePath.ToDisk(Root, page), StatusCodes.Status200OK);
+                    return;
+                }
                 var canonical = rel.Length == 0 ? "/" : "/" + string.Join('/', rel.Split('/').Select(Uri.EscapeDataString)) + "/";
                 res.Redirect(canonical + ctx.Request.QueryString, permanent: true);
                 return;
@@ -148,14 +154,13 @@ public sealed class SiteServer(string root, SsiProcessor ssi, LiveReload? reload
     }
 
     /// <summary>
-    /// Nothing at the address: a rule in _redirects sends the visitor on, as on Pagehaus, otherwise the 404 page. Rules
-    /// for other websites work here whatever the plan; online, they need Personal or Pro.
+    /// Nothing at the address: a rule in _redirects sends the visitor on, as on Pagehaus; otherwise /contact shows
+    /// contact.html (<see cref="PageAddress"/>), or it's the 404 page. Rules for other websites work here whatever the
+    /// plan; online, they need Personal or Pro.
     /// </summary>
     private async Task MissingAsync(HttpContext ctx)
     {
-        var file = SitePath.ToDisk(Root, RedirectRules.FileName);
-        if (File.Exists(file)
-            && RedirectRules.Parse(await File.ReadAllTextAsync(file)).Match(ctx.Request.Path.Value ?? "/", ctx.Request.QueryString.Value) is { } to)
+        if (await RuleAsync(ctx) is { } to)
         {
             if (to.Rewrite)
             {
@@ -167,7 +172,21 @@ public sealed class SiteServer(string root, SsiProcessor ssi, LiveReload? reload
             ctx.Response.Headers.Location = to.Location;
             return;
         }
+        if (PageAddress.Find(Root, ctx.Request.Path.Value ?? "/") is { } page)
+        {
+            await PageAsync(ctx, page, SitePath.ToDisk(Root, page), StatusCodes.Status200OK);
+            return;
+        }
         await NotFoundAsync(ctx);
+    }
+
+    /// <summary>Where the site's _redirects sends this request, or null. Read each time, so an edit counts at once.</summary>
+    private async Task<Redirect?> RuleAsync(HttpContext ctx)
+    {
+        var file = SitePath.ToDisk(Root, RedirectRules.FileName);
+        return File.Exists(file)
+            ? RedirectRules.Parse(await File.ReadAllTextAsync(file)).Match(ctx.Request.Path.Value ?? "/", ctx.Request.QueryString.Value)
+            : null;
     }
 
     /// <summary>Serves the page a rewrite rule names, or returns false when there's nothing there.</summary>
@@ -175,6 +194,7 @@ public sealed class SiteServer(string root, SsiProcessor ssi, LiveReload? reload
     {
         var rel = path.Contains('\\') ? null : SitePath.Normalize(path);
         if (rel is null || IsHidden(rel) || rel == RedirectRules.FileName) return false;
+        rel = PageAddress.Find(Root, path) ?? rel;
         var disk = SitePath.ToDisk(Root, rel);
         if (Directory.Exists(disk))
         {
